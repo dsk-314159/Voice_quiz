@@ -138,6 +138,14 @@
   .btn-primary:hover{filter:brightness(1.08)}
   .btn-amber{background:transparent;border-color:var(--amber);color:var(--amber)}
 
+  .btn-answer{width:100%;min-height:66px;font-size:20px;margin-bottom:10px;
+    background:var(--amber);color:var(--asphalt);border-color:transparent}
+  .btn-answer:hover{filter:brightness(1.06)}
+  .btn-answer.recording{background:var(--wrong);color:#fff;
+    animation:recpulse 1s ease-in-out infinite}
+  @keyframes recpulse{50%{box-shadow:0 0 0 6px rgba(224,72,59,.25)}}
+  .btn-answer.hidden{display:none}
+
   /* ---- スタート画面 ---- */
   .start{flex:1;display:flex;flex-direction:column;justify-content:center;gap:24px}
   .title{background:var(--sign-green);border-radius:16px;padding:12px;position:relative;
@@ -199,14 +207,14 @@
       <div class="toggle">
         <div>
           <div class="t-lab">音声認識を使う</div>
-          <div class="t-desc">声で回答して自動で答え合わせ。<br>使えない端末（iPhoneなど）では自動でオフになります。</div>
+          <div class="t-desc">「答える」ボタンを押している間だけ聞き取り、答え合わせします。<br>使えない端末（iPhoneなど）では自動でオフになります。</div>
         </div>
         <div class="sw on" id="srSwitch" role="switch" aria-checked="true" tabindex="0"></div>
       </div>
     </fieldset>
 
     <button class="btn-primary" id="startBtn">スタート</button>
-    <p class="note">運転者は画面を見ずに、声だけで遊べます。<br>途中で「パス」「もう一回」「おわり」と言うと操作できます。</p>
+    <p class="note">「答える」を押している間だけ声を聞き取ります。<br>相談の声を拾わないので、みんなで話し合ってから答えられます。</p>
   </section>
 
   <!-- ===== クイズ画面 ===== -->
@@ -242,6 +250,7 @@
       </div>
     </div>
 
+    <button id="answerBtn" class="btn-answer">🎤 押して答える</button>
     <div class="controls">
       <button id="repeatBtn">もう一回</button>
       <button id="revealBtn" class="btn-amber">答えを見る</button>
@@ -501,6 +510,7 @@ let selectedGenres = new Set();
 let turn = 0;                     // 出題ターンの識別子（古い聞き取りの無効化用）
 let wantListen = false;           // 聞き取りを継続したいか
 let listenResolve = null;         // 進行中のlisten()のresolve
+let heardText = "";               // 現在聞き取れているテキスト（確定用）
 const LISTEN_MAX_MS = 0;          // 聞き取りの上限ミリ秒（0＝無制限・タイムアウトなし）
 
 /* ============ 要素 ============ */
@@ -636,6 +646,7 @@ function listen(){
     let finalText="";
     listenResolve=res;
     wantListen=true;
+    heardText="";
     clearTimeout(listenTimer);
 
     const settle=(payload)=>{
@@ -646,6 +657,7 @@ function listen(){
       if(done) done(payload);
     };
     listen._settle=settle;   // 外部（ボタン）から中断できるように公開
+    listen._submit=()=>settle({text:heardText.trim(),timeout:false}); // 「確定」で今聞き取れた分を回答に
 
     const startRec=()=>{
       try{
@@ -659,6 +671,7 @@ function listen(){
             else interim+=r[0].transcript;
           }
           transcriptEl.textContent=(finalText||interim).trim();
+          heardText=(finalText||interim).trim();
           if(finalText.trim()) settle({text:finalText.trim(),timeout:false});
         };
         recognition.onerror=ev=>{
@@ -693,6 +706,13 @@ function setListening(on,label){
 }
 function clearSignState(){ signEl.classList.remove("correct","wrong"); answerLine.classList.remove("show"); }
 
+/* 「答える」ボタン表示制御 */
+const answerBtn=$("answerBtn");
+function showAnswerBtn(label){ answerBtn.textContent=label; answerBtn.classList.remove("hidden","recording"); }
+function hideAnswerBtn(){ answerBtn.classList.add("hidden"); answerBtn.classList.remove("recording"); }
+function setAnswerBtn(label,recording){ answerBtn.textContent=label; answerBtn.classList.toggle("recording",!!recording); answerBtn.classList.remove("hidden"); }
+answerBtn.onclick=()=>{ if(phase==="await-answer") startAnswer(); else if(phase==="listening") submitAnswer(); };
+
 /* コンボ表示 */
 function bumpCombo(){
   combo++;
@@ -719,7 +739,7 @@ async function startGame(){
   resetCombo();
   startScreen.classList.add("hidden"); resultScreen.classList.add("hidden"); quizScreen.classList.remove("hidden");
   // 端末の音声を1回ここで起動（ユーザー操作直後）
-  await speak(useSR?"クイズを始めます。声で答えてください。":"クイズを始めます。");
+  await speak(useSR?"クイズを始めます。答えがわかったら「答える」を押して、声で答えてください。":"クイズを始めます。");
   askCurrent();
 }
 
@@ -739,37 +759,52 @@ async function askCurrent(){
   await speak(q.q);
   if(aborted || myTurn!==turn) return;
 
-  if(!useSR){ setListening(false,"わかったら「答えを見る」を押してね"); phase="revealed-wait"; return; }
-
-  // 聞き取り（話すまで・ボタンを押すまで待ち続ける。タイムアウトなし）
-  setListening(true,"どうぞ、声で答えてください");
-  const res=await listen();
-  if(aborted || myTurn!==turn) return;   // 別のターンに移った（もう一回/次へ等）
-  if(res.canceled) return;               // ボタン操作が処理を引き継いだ
-  setListening(false);
-
-  if(res.error==="not-allowed"){ // マイク不可 → 手動モードに切替
-    useSR=false; setListening(false,"マイクが使えません。「答えを見る」で進めてね"); phase="revealed-wait"; return;
+  if(!useSR){ // 手動モード：答えを見るで進める
+    hideAnswerBtn();
+    setListening(false,"わかったら「答えを見る」を押してね"); phase="revealed-wait"; return;
   }
 
+  // 押して答える方式：ここでは聞き取りを始めない（相談の声を拾わないため）
+  phase="await-answer";
+  showAnswerBtn("🎤 押して答える");
+  setListening(false,"「答える」を押してから声で回答してね");
+}
+
+// 「答える」ボタンで聞き取りを開始／確定する
+async function startAnswer(){
+  if(phase!=="await-answer") return;
+  const myTurn=turn;
+  initAudio();
+  phase="listening";
+  setAnswerBtn("■ 答えを確定", true);
+  setListening(true,"聞いています…どうぞ");
+  transcriptEl.textContent="";
+  const res=await listen();
+  if(aborted || myTurn!==turn) return;   // もう一回/パス等で別処理に移った
+  if(res.canceled) return;
+  setListening(false);
+  setAnswerBtn("🎤 押して答える", false);
+
+  if(res.error==="not-allowed"){ useSR=false; hideAnswerBtn();
+    setListening(false,"マイクが使えません。「答えを見る」で進めてね"); phase="revealed-wait"; return; }
+
   const text=res.text||"";
-  // コマンド優先
   const cmd=commandOf(text);
   if(cmd==="repeat"){ askCurrent(); return; }
   if(cmd==="quit"){ finishGame(); return; }
   if(cmd==="skip"){ reveal(false,true); return; }
   if(cmd==="reveal"){ reveal(false,false); return; }
-
-  if(!text){ // 念のため（通常は到達しない）
-    await announceAnswer(q,"");
-    return;
+  if(!text){ // 何も聞き取れず → もう一度どうぞ
+    phase="await-answer"; setListening(false,"聞き取れませんでした。もう一度「答える」を押してね"); return;
   }
   judge(text);
 }
+function submitAnswer(){ if(phase==="listening" && listen._submit) listen._submit(); }
 
 async function judge(said){
   const q=queue[idx];
   phase="judging";
+  hideAnswerBtn();
   if(isCorrect(said,q)){
     score++; scoreEl.textContent=String(score);
     bumpCombo();
@@ -784,6 +819,7 @@ async function judge(said){
 
 async function announceAnswer(q,lead){
   resetCombo();
+  hideAnswerBtn();
   signEl.classList.add("wrong");
   playWrong();
   answerText.textContent=q.a;
@@ -796,6 +832,7 @@ async function announceAnswer(q,lead){
 async function reveal(fromButton,isSkip){
   const q=queue[idx];
   stopListening();
+  hideAnswerBtn();
   if(useSR && !fromButton && !isSkip){
     // 音声「答え」コマンド：教えて次へ
     await announceAnswer(q,"");
