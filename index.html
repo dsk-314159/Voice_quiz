@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#14171C">
+<title>ドライブ音声クイズ</title>
+<style>
+  :root{
+    --asphalt:#14171C;       /* 夜の路面：低グレア背景 */
+    --asphalt-2:#1C2027;
+    --sign-green:#0C7C40;    /* 高速案内標識のJIS緑 */
+    --sign-green-lit:#12A155;
+    --sign-white:#F5F7F4;    /* 標識の白 */
+    --route-blue:#1B4CA1;    /* 国道おにぎりの青 */
+    --amber:#FFB020;         /* 計器灯・ウインカーの琥珀 */
+    --lane:#E8B93B;          /* 車線の黄 */
+    --wrong:#E0483B;         /* 警告の赤 */
+    --muted:#8A939C;         /* アスファルトグレー */
+    --line:#2A303A;
+    --jp: "Hiragino Kaku Gothic ProN","Yu Gothic",YuGothic,"Noto Sans JP","Meiryo",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    font-family:var(--jp);
+    background:
+      radial-gradient(120% 80% at 50% -10%, #1E2530 0%, var(--asphalt) 60%) fixed,
+      var(--asphalt);
+    color:var(--sign-white);
+    min-height:100dvh;
+    overflow-x:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{
+    max-width:640px;margin:0 auto;
+    min-height:100dvh;
+    padding:max(16px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));
+    display:flex;flex-direction:column;gap:18px;
+  }
+
+  /* ---- ヘッダー：番号(おにぎり) と スコア(オドメーター) ---- */
+  .hud{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px}
+  .route{
+    position:relative;width:72px;height:64px;flex:none;
+    display:grid;place-items:center;
+  }
+  .route .shield{
+    position:absolute;inset:0;background:var(--route-blue);
+    clip-path:polygon(50% 100%, 0 12%, 100% 12%);
+    border-radius:8px;
+    box-shadow:0 2px 0 rgba(0,0,0,.4);
+  }
+  .route .shield::after{
+    content:"";position:absolute;inset:4px 5px auto;height:2px;background:rgba(255,255,255,.7);
+    top:16px;border-radius:2px;
+  }
+  .route .num{position:relative;font-weight:800;font-size:26px;letter-spacing:-.02em;
+    line-height:1;margin-top:8px;font-variant-numeric:tabular-nums;color:#fff;
+    text-shadow:0 1px 0 rgba(0,0,0,.35)}
+  .route .cap{position:absolute;top:6px;font-size:9px;letter-spacing:.28em;color:rgba(255,255,255,.85)}
+
+  .odo{
+    background:linear-gradient(#0E1116,#171B22);
+    border:1px solid var(--line);border-radius:10px;
+    padding:8px 14px;text-align:right;min-width:132px;
+    box-shadow:inset 0 0 18px rgba(0,0,0,.6);
+  }
+  .odo .lab{font-size:10px;letter-spacing:.24em;color:var(--muted)}
+  .odo .val{font-size:30px;font-weight:800;line-height:1.05;color:var(--amber);
+    font-variant-numeric:tabular-nums;
+    text-shadow:0 0 10px rgba(255,176,32,.4)}
+  .odo .val small{color:var(--muted);font-size:14px;font-weight:700;
+    text-shadow:none;margin-left:2px}
+
+  /* ---- 標識パネル（問題カード＝シグネチャ） ---- */
+  .signwrap{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
+  .sign{
+    width:100%;background:var(--sign-green);
+    border-radius:16px;padding:12px;position:relative;
+    box-shadow:0 18px 40px rgba(0,0,0,.5);
+    transition:background .25s ease, box-shadow .25s ease, transform .18s ease;
+  }
+  .sign::before{ /* 標識内側の白フチ */
+    content:"";position:absolute;inset:8px;border:3px solid var(--sign-white);
+    border-radius:10px;opacity:.9;pointer-events:none;
+  }
+  .sign .inner{padding:26px 22px;min-height:230px;display:flex;flex-direction:column;
+    justify-content:center;gap:14px;position:relative}
+  .genre{align-self:flex-start;font-size:12px;font-weight:800;letter-spacing:.14em;
+    color:var(--sign-green);background:var(--sign-white);
+    padding:4px 12px;border-radius:999px}
+  .q{font-size:clamp(24px,6.4vw,34px);font-weight:800;line-height:1.5;
+    letter-spacing:.01em;color:var(--sign-white);text-shadow:0 1px 2px rgba(0,0,0,.25);
+    overflow-wrap:anywhere}
+  .sign.correct{background:var(--sign-green-lit);box-shadow:0 0 44px rgba(18,161,85,.6)}
+  .sign.wrong{background:#7d221b}
+  .sign.wrong::before{border-color:var(--wrong)}
+
+  .answerline{font-size:20px;font-weight:800;color:var(--lane);
+    background:rgba(0,0,0,.25);padding:10px 14px;border-radius:8px;
+    display:none}
+  .answerline.show{display:block}
+  .answerline b{color:#fff}
+
+  /* ---- 聞き取りインジケータ（ウインカー風） ---- */
+  .listen{display:flex;align-items:center;gap:12px;min-height:52px;
+    padding:0 4px}
+  .lamp{width:16px;height:16px;border-radius:50%;background:#333;flex:none;
+    box-shadow:inset 0 0 4px rgba(0,0,0,.8)}
+  .status{font-size:15px;font-weight:700;color:var(--muted);flex:1}
+  .transcript{font-size:15px;color:var(--sign-white);font-weight:700;
+    min-height:1.2em;opacity:.9}
+  .listening .lamp{background:var(--amber);
+    box-shadow:0 0 14px var(--amber);animation:blink 1s steps(1) infinite}
+  .listening .status{color:var(--amber)}
+  @keyframes blink{50%{opacity:.25}}
+
+  /* ---- ボタン ---- */
+  .controls{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  button{font-family:inherit;cursor:pointer;border:none;color:var(--sign-white);
+    font-weight:800;letter-spacing:.04em;border-radius:12px;
+    min-height:58px;font-size:16px;transition:transform .1s ease, filter .15s ease;
+    background:var(--asphalt-2);border:1px solid var(--line)}
+  button:active{transform:translateY(2px)}
+  button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+  .btn-primary{grid-column:1 / -1;background:var(--sign-green);border-color:transparent;
+    font-size:20px;min-height:66px}
+  .btn-primary:hover{filter:brightness(1.08)}
+  .btn-amber{background:transparent;border-color:var(--amber);color:var(--amber)}
+
+  /* ---- スタート画面 ---- */
+  .start{flex:1;display:flex;flex-direction:column;justify-content:center;gap:24px}
+  .title{background:var(--sign-green);border-radius:16px;padding:12px;position:relative;
+    box-shadow:0 18px 40px rgba(0,0,0,.5)}
+  .title::before{content:"";position:absolute;inset:8px;border:3px solid var(--sign-white);
+    border-radius:10px;opacity:.9}
+  .title .inner{padding:28px 20px;text-align:center}
+  .title h1{font-size:clamp(28px,8vw,40px);font-weight:800;letter-spacing:.02em;
+    line-height:1.3}
+  .title .sub{margin-top:8px;font-size:13px;letter-spacing:.2em;color:rgba(255,255,255,.85)}
+  .arrowhint{display:flex;justify-content:center;gap:8px;margin-top:14px;color:rgba(255,255,255,.9)}
+  .arrowhint span{width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;
+    border-top:12px solid rgba(255,255,255,.9)}
+
+  fieldset{border:1px solid var(--line);border-radius:14px;padding:16px}
+  legend{font-size:12px;letter-spacing:.16em;color:var(--muted);padding:0 8px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{padding:9px 15px;border-radius:999px;background:var(--asphalt-2);
+    border:1px solid var(--line);font-size:14px;font-weight:700;color:var(--muted)}
+  .chip.on{background:var(--sign-green);color:#fff;border-color:transparent}
+  .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+  .toggle .t-lab{font-size:14px;font-weight:700}
+  .toggle .t-desc{font-size:12px;color:var(--muted);margin-top:3px;font-weight:400}
+  .sw{width:56px;height:32px;border-radius:999px;background:var(--asphalt-2);
+    border:1px solid var(--line);position:relative;flex:none;transition:background .2s}
+  .sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;
+    border-radius:50%;background:var(--muted);transition:transform .2s,background .2s}
+  .sw.on{background:var(--sign-green)}
+  .sw.on::after{transform:translateX(24px);background:#fff}
+
+  .note{font-size:12px;color:var(--muted);text-align:center;line-height:1.7}
+  .hidden{display:none !important}
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none !important;transition:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ===== スタート画面 ===== -->
+  <section id="startScreen" class="start">
+    <div class="title">
+      <div class="inner">
+        <h1>ドライブ音声クイズ</h1>
+        <div class="sub">声で答える・ハンズフリー</div>
+        <div class="arrowhint" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>
+    </div>
+
+    <fieldset>
+      <legend>ジャンル</legend>
+      <div class="chips" id="genreChips"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>こたえかた</legend>
+      <div class="toggle">
+        <div>
+          <div class="t-lab">音声認識を使う</div>
+          <div class="t-desc">声で回答して自動で答え合わせ。<br>使えない端末（iPhoneなど）では自動でオフになります。</div>
+        </div>
+        <div class="sw on" id="srSwitch" role="switch" aria-checked="true" tabindex="0"></div>
+      </div>
+    </fieldset>
+
+    <button class="btn-primary" id="startBtn">スタート</button>
+    <p class="note">運転者は画面を見ずに、声だけで遊べます。<br>途中で「パス」「もう一回」「おわり」と言うと操作できます。</p>
+  </section>
+
+  <!-- ===== クイズ画面 ===== -->
+  <section id="quizScreen" class="hidden" style="flex:1;display:flex;flex-direction:column;gap:18px">
+    <div class="hud">
+      <div class="route" aria-label="問題番号">
+        <div class="shield"></div>
+        <div class="cap">問</div>
+        <div class="num" id="qNum">1</div>
+      </div>
+      <div class="odo">
+        <div class="lab">せいかい</div>
+        <div class="val"><span id="score">0</span><small>/ <span id="total">0</span></small></div>
+      </div>
+    </div>
+
+    <div class="signwrap">
+      <div class="sign" id="sign">
+        <div class="inner">
+          <span class="genre" id="qGenre">雑学</span>
+          <div class="q" id="qText">…</div>
+          <div class="answerline" id="answerLine">正解は <b id="answerText"></b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="listen" id="listenRow">
+      <span class="lamp"></span>
+      <div style="flex:1">
+        <div class="status" id="status">準備中…</div>
+        <div class="transcript" id="transcript"></div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="repeatBtn">もう一回</button>
+      <button id="revealBtn" class="btn-amber">答えを見る</button>
+      <button id="skipBtn">パス ▸</button>
+    </div>
+  </section>
+
+  <!-- ===== リザルト画面 ===== -->
+  <section id="resultScreen" class="hidden start">
+    <div class="title">
+      <div class="inner">
+        <h1 id="resultTitle">おつかれさま！</h1>
+        <div class="sub" id="resultSub"></div>
+      </div>
+    </div>
+    <button class="btn-primary" id="againBtn">もう一度あそぶ</button>
+  </section>
+
+</div>
+
+<script>
+"use strict";
+
+/* ============ 問題データ（JSONで増やせます） ============ */
+const QUESTIONS = [
+  // ご当地
+  {g:"ご当地", q:"日本でいちばん高い山は？", a:"富士山", alt:["ふじさん"]},
+  {g:"ご当地", q:"日本でいちばん長い川は？", a:"信濃川", alt:["しなのがわ"]},
+  {g:"ご当地", q:"日本でいちばん大きい湖は？", a:"琵琶湖", alt:["びわこ","びわ湖"]},
+  {g:"ご当地", q:"たこ焼きで有名な都市はどこ？", a:"大阪", alt:["おおさか","大阪市"]},
+  {g:"ご当地", q:"金閣寺があるのは何県？", a:"京都", alt:["きょうと","京都府"]},
+  {g:"ご当地", q:"「うどん県」を名乗る県はどこ？", a:"香川", alt:["かがわ","香川県"]},
+  {g:"ご当地", q:"りんごの生産で有名な県は？", a:"青森", alt:["あおもり","青森県"]},
+  {g:"ご当地", q:"「なまはげ」で有名な県は？", a:"秋田", alt:["あきた","秋田県"]},
+  {g:"ご当地", q:"世界遺産の白川郷がある県は？", a:"岐阜", alt:["ぎふ","岐阜県"]},
+  {g:"ご当地", q:"温泉のわき出る数が日本一の県は？", a:"大分", alt:["おおいた","大分県"]},
+  {g:"ご当地", q:"本州・北海道・九州、あと一つの大きな島は？", a:"四国", alt:["しこく"]},
+  {g:"ご当地", q:"金沢にある日本三名園のひとつは？", a:"兼六園", alt:["けんろくえん"]},
+
+  // 雑学
+  {g:"雑学", q:"一年で昼がいちばん長い日を何という？", a:"夏至", alt:["げし"]},
+  {g:"雑学", q:"虹は何色といわれる？", a:"7", alt:["七","なな","ななつ","7色","七色"]},
+  {g:"雑学", q:"水は何度で凍る？", a:"0", alt:["ゼロ","れい","零","0度"]},
+  {g:"雑学", q:"パンダの主食は？", a:"笹", alt:["ささ","竹","たけ"]},
+  {g:"雑学", q:"世界でいちばん大きい動物は？", a:"シロナガスクジラ", alt:["しろながすくじら","くじら"]},
+  {g:"雑学", q:"太陽系でいちばん大きい惑星は？", a:"木星", alt:["もくせい"]},
+  {g:"雑学", q:"東京スカイツリーの高さはおよそ何メートル？", a:"634", alt:["634メートル","ろっぴゃくさんじゅうよん"]},
+  {g:"雑学", q:"日本の首都はどこ？", a:"東京", alt:["とうきょう","東京都"]},
+
+  // ことば
+  {g:"ことば", q:"「犬」を英語で言うと？", a:"dog", alt:["ドッグ","どっぐ"]},
+  {g:"ことば", q:"「ありがとう」を英語で言うと？", a:"thank you", alt:["サンキュー","さんきゅう","thanks"]},
+  {g:"ことば", q:"しりとりで負けるのは、最後に何がつく言葉？", a:"ん"},
+  {g:"ことば", q:"「朝」の反対は？", a:"夜", alt:["よる","晩","ばん"]},
+  {g:"ことば", q:"ことわざ「猿も◯◯から落ちる」、◯◯は？", a:"木", alt:["き"]},
+  {g:"ことば", q:"十二支のいちばん最初の動物は？", a:"ねずみ", alt:["子","ネズミ","鼠"]},
+
+  // 歴史
+  {g:"歴史", q:"江戸幕府を開いたのは誰？", a:"徳川家康", alt:["とくがわいえやす","家康"]},
+  {g:"歴史", q:"織田信長を裏切った武将は？", a:"明智光秀", alt:["あけちみつひで","光秀"]},
+  {g:"歴史", q:"鎌倉幕府を開いたのは誰？", a:"源頼朝", alt:["みなもとのよりとも","頼朝"]},
+  {g:"歴史", q:"日本で最初の元号は？", a:"大化", alt:["たいか"]},
+
+  // ドライブ・道路
+  {g:"ドライブ", q:"高速道路の案内標識は何色？", a:"緑", alt:["みどり","グリーン"]},
+  {g:"ドライブ", q:"赤信号は「進め」と「止まれ」、どっち？", a:"止まれ", alt:["とまれ","ストップ"]},
+  {g:"ドライブ", q:"日本で車は右側と左側、どっちを走る？", a:"左", alt:["ひだり","左側"]},
+  {g:"ドライブ", q:"ガソリンの「ハイオク」と「レギュラー」、高いのは？", a:"ハイオク", alt:["はいおく"]},
+  {g:"ドライブ", q:"制限速度の標識は、何色のふち取りの丸？", a:"赤", alt:["あか","赤い"]},
+  {g:"ドライブ", q:"「一時停止」の標識の形は？", a:"三角", alt:["さんかく","逆三角形","逆三角"]},
+
+  // ご当地（追加）
+  {g:"ご当地", q:"日本でいちばん大きい都道府県は？", a:"北海道", alt:["ほっかいどう"]},
+  {g:"ご当地", q:"さっぽろ雪まつりが開かれる都市は？", a:"札幌", alt:["さっぽろ"]},
+  {g:"ご当地", q:"世界遺産・厳島神社がある県は？", a:"広島", alt:["ひろしま","広島県"]},
+  {g:"ご当地", q:"阿蘇山がある県は？", a:"熊本", alt:["くまもと","熊本県"]},
+  {g:"ご当地", q:"桜島がある県は？", a:"鹿児島", alt:["かごしま","鹿児島県"]},
+  {g:"ご当地", q:"よさこい祭りで有名な県は？", a:"高知", alt:["こうち","高知県"]},
+  {g:"ご当地", q:"阿波おどりで有名な県は？", a:"徳島", alt:["とくしま","徳島県"]},
+  {g:"ご当地", q:"ぎょうざで有名な、栃木県の都市は？", a:"宇都宮", alt:["うつのみや"]},
+  {g:"ご当地", q:"明太子で有名な都市は？", a:"福岡", alt:["ふくおか","博多","はかた"]},
+  {g:"ご当地", q:"ずんだ餅や牛タンで有名な都市は？", a:"仙台", alt:["せんだい"]},
+  {g:"ご当地", q:"ひつまぶしで有名な都市は？", a:"名古屋", alt:["なごや"]},
+  {g:"ご当地", q:"東大寺の大仏があるのは何県？", a:"奈良", alt:["なら","奈良県"]},
+  {g:"ご当地", q:"出雲大社があるのは何県？", a:"島根", alt:["しまね","島根県"]},
+  {g:"ご当地", q:"みかんの生産で有名な、四国の県は？", a:"愛媛", alt:["えひめ","愛媛県"]},
+  {g:"ご当地", q:"富士山がまたがるのは静岡県と何県？", a:"山梨", alt:["やまなし","山梨県"]},
+  {g:"ご当地", q:"名古屋城のてっぺんの金の飾りは？", a:"しゃちほこ", alt:["金のしゃちほこ","金鯱"]},
+  {g:"ご当地", q:"日本三景は松島・宮島とあと一つは？", a:"天橋立", alt:["あまのはしだて"]},
+  {g:"ご当地", q:"東京タワーの高さは何メートル？", a:"333", alt:["さんびゃくさんじゅうさん","333メートル"]},
+  {g:"ご当地", q:"通天閣があるのは何県？", a:"大阪", alt:["おおさか","大阪府"]},
+
+  // 雑学（追加）
+  {g:"雑学", q:"一週間は何日？", a:"7", alt:["七","なのか","7日","なな"]},
+  {g:"雑学", q:"一年は何ヶ月？", a:"12", alt:["十二","じゅうに","12ヶ月"]},
+  {g:"雑学", q:"世界でいちばん高い山は？", a:"エベレスト", alt:["えべれすと","チョモランマ"]},
+  {g:"雑学", q:"世界でいちばん広い国は？", a:"ロシア", alt:["ろしあ"]},
+  {g:"雑学", q:"一年で昼がいちばん短い日は？", a:"冬至", alt:["とうじ"]},
+  {g:"雑学", q:"土用の丑の日に食べる魚は？", a:"うなぎ", alt:["鰻","ウナギ"]},
+  {g:"雑学", q:"血液を全身に送る、ポンプの役目の臓器は？", a:"心臓", alt:["しんぞう","ハート"]},
+  {g:"雑学", q:"光の三原色は赤・緑とあと一つは？", a:"青", alt:["あお","ブルー"]},
+  {g:"雑学", q:"「H2O」は何のこと？", a:"水", alt:["みず"]},
+  {g:"雑学", q:"地球は太陽から数えて何番目の惑星？", a:"3", alt:["三","3番目","さんばんめ"]},
+  {g:"雑学", q:"世界でいちばん大きい砂漠は？", a:"サハラ砂漠", alt:["さはらさばく","サハラ"]},
+  {g:"雑学", q:"昆虫の足は何本？", a:"6", alt:["六","6本","ろっぽん"]},
+  {g:"雑学", q:"クモの足は何本？", a:"8", alt:["八","8本","はっぽん"]},
+  {g:"雑学", q:"モンシロチョウの幼虫がよく食べる野菜は？", a:"キャベツ", alt:["きゃべつ"]},
+  {g:"雑学", q:"ミツバチが花から集めて作る甘いものは？", a:"はちみつ", alt:["蜂蜜","ハチミツ"]},
+
+  // どうぶつ
+  {g:"どうぶつ", q:"首がとても長い、アフリカの動物は？", a:"キリン", alt:["きりん"]},
+  {g:"どうぶつ", q:"鼻が長い、陸でいちばん大きい動物は？", a:"ゾウ", alt:["ぞう","象"]},
+  {g:"どうぶつ", q:"「百獣の王」と呼ばれるネコ科の動物は？", a:"ライオン", alt:["らいおん"]},
+  {g:"どうぶつ", q:"陸上でいちばん速く走る動物は？", a:"チーター", alt:["ちーたー"]},
+  {g:"どうぶつ", q:"おなかの袋で子を育てる、オーストラリアの動物は？", a:"カンガルー", alt:["かんがるー"]},
+  {g:"どうぶつ", q:"背中にこぶがある、砂漠の動物は？", a:"ラクダ", alt:["らくだ"]},
+  {g:"どうぶつ", q:"ペンギンがたくさんすむ、いちばん寒い大陸は？", a:"南極", alt:["なんきょく"]},
+  {g:"どうぶつ", q:"世界でいちばん大きい鳥は？", a:"ダチョウ", alt:["だちょう"]},
+  {g:"どうぶつ", q:"猫の鳴き声を日本語でいうと？", a:"ニャー", alt:["にゃー","にゃあ","にゃん"]},
+  {g:"どうぶつ", q:"タツノオトシゴで、赤ちゃんを産むのはオスとメスどっち？", a:"オス", alt:["おす","雄"]},
+
+  // たべもの
+  {g:"たべもの", q:"お寿司の「シャリ」とは何のこと？", a:"ごはん", alt:["ご飯","米","こめ"]},
+  {g:"たべもの", q:"大豆から作る、白くて四角い食べ物は？", a:"豆腐", alt:["とうふ"]},
+  {g:"たべもの", q:"大豆を発酵させた、ネバネバの食品は？", a:"納豆", alt:["なっとう"]},
+  {g:"たべもの", q:"ショートケーキの上によくのる赤い果物は？", a:"いちご", alt:["イチゴ","苺"]},
+  {g:"たべもの", q:"お寿司で「サビ」ともいう、ツンとくる薬味は？", a:"わさび", alt:["ワサビ","山葵"]},
+  {g:"たべもの", q:"ラーメンで、豚の骨からとるスープを何という？", a:"とんこつ", alt:["豚骨"]},
+  {g:"たべもの", q:"おにぎりの定番の具、赤くてすっぱい実は？", a:"梅干し", alt:["うめぼし","梅"]},
+  {g:"たべもの", q:"肉じゃがにも使う、土の中にできる芋は？", a:"じゃがいも", alt:["ジャガイモ","芋"]},
+  {g:"たべもの", q:"コーヒーに入れる、白い飲み物は？", a:"ミルク", alt:["みるく","牛乳","ぎゅうにゅう"]},
+  {g:"たべもの", q:"三色だんごの色は、ピンク・白とあと一つは？", a:"緑", alt:["みどり"]},
+
+  // スポーツ
+  {g:"スポーツ", q:"サッカーは1チーム何人でプレーする？", a:"11", alt:["じゅういち","11人"]},
+  {g:"スポーツ", q:"野球は守備のとき1チーム何人？", a:"9", alt:["きゅう","9人"]},
+  {g:"スポーツ", q:"バスケットボールは1チーム何人でプレーする？", a:"5", alt:["ごにん","5人"]},
+  {g:"スポーツ", q:"マラソンの距離はおよそ何キロ？", a:"42.195", alt:["42キロ","42.195キロ","よんじゅうにきろ"]},
+  {g:"スポーツ", q:"夏のオリンピックは何年に一度？", a:"4", alt:["よん","4年"]},
+  {g:"スポーツ", q:"相撲で戦う、丸い場所を何という？", a:"土俵", alt:["どひょう"]},
+  {g:"スポーツ", q:"柔道で技がきれいに決まると出る言葉は？", a:"一本", alt:["いっぽん"]},
+  {g:"スポーツ", q:"「ホームラン」はどのスポーツの言葉？", a:"野球", alt:["やきゅう","ベースボール"]},
+
+  // 歴史（追加）
+  {g:"歴史", q:"関ヶ原の戦いで勝ったのは、東軍と西軍どっち？", a:"東軍", alt:["とうぐん","東"]},
+  {g:"歴史", q:"明治時代の一つ前の時代は？", a:"江戸時代", alt:["えどじだい","江戸"]},
+  {g:"歴史", q:"「学問のすゝめ」を書いたのは誰？", a:"福沢諭吉", alt:["ふくざわゆきち"]},
+  {g:"歴史", q:"「船中八策」で知られる、土佐出身の幕末の人物は？", a:"坂本龍馬", alt:["さかもとりょうま","龍馬"]},
+  {g:"歴史", q:"刀を差した、昔の戦う身分の人を何という？", a:"侍", alt:["さむらい","武士","ぶし"]},
+
+  // ことば（追加）
+  {g:"ことば", q:"「猫」を英語で言うと？", a:"cat", alt:["キャット","きゃっと"]},
+  {g:"ことば", q:"「本」を英語で言うと？", a:"book", alt:["ブック","ぶっく"]},
+  {g:"ことば", q:"「こんにちは」を英語で言うと？", a:"hello", alt:["ハロー","ハーイ","hi"]},
+  {g:"ことば", q:"「さようなら」を英語で言うと？", a:"goodbye", alt:["グッバイ","バイバイ","bye"]},
+  {g:"ことば", q:"「大きい」の反対は？", a:"小さい", alt:["ちいさい"]},
+  {g:"ことば", q:"「暑い」の反対は？", a:"寒い", alt:["さむい"]},
+  {g:"ことば", q:"桃太郎のお供は、犬・さるとあと一つは？", a:"きじ", alt:["キジ","雉"]},
+  {g:"ことば", q:"四字熟語「一石◯鳥」の◯に入る数は？", a:"二", alt:["2","2羽"]},
+
+  // ドライブ（追加）
+  {g:"ドライブ", q:"高速道路の基本の最高速度は何キロ？", a:"100", alt:["ひゃく","100キロ"]},
+  {g:"ドライブ", q:"運転する前に絶対に飲んではいけないものは？", a:"お酒", alt:["酒","アルコール","さけ"]},
+  {g:"ドライブ", q:"車の向きを変えるとき点滅させる合図は？", a:"ウインカー", alt:["ういんかー","方向指示器"]},
+  {g:"ドライブ", q:"雨の日にフロントガラスの水をはらう装置は？", a:"ワイパー", alt:["わいぱー"]},
+  {g:"ドライブ", q:"夜、車の前方を照らすライトは？", a:"ヘッドライト", alt:["へっどらいと","前照灯"]},
+  {g:"ドライブ", q:"車を止めておく場所を何という？", a:"駐車場", alt:["ちゅうしゃじょう","パーキング"]},
+  {g:"ドライブ", q:"高速道路の休憩施設「SA」を日本語でいうと？", a:"サービスエリア", alt:["さーびすえりあ"]},
+  {g:"ドライブ", q:"普通の乗用車のタイヤは何本？", a:"4", alt:["よん","4本","四本"]},
+  {g:"ドライブ", q:"運転に必要な、国が出す資格の証明は？", a:"運転免許証", alt:["免許","運転免許","めんきょ"]},
+  {g:"ドライブ", q:"標識の「止まれ」、英語では何と書く？", a:"stop", alt:["ストップ","すとっぷ"]},
+
+  // 世界
+  {g:"世界", q:"アメリカの首都は？", a:"ワシントン", alt:["わしんとん"]},
+  {g:"世界", q:"フランスの首都は？", a:"パリ", alt:["ぱり"]},
+  {g:"世界", q:"イギリスの首都は？", a:"ロンドン", alt:["ろんどん"]},
+  {g:"世界", q:"イタリアの首都は？", a:"ローマ", alt:["ろーま"]},
+  {g:"世界", q:"韓国の首都は？", a:"ソウル", alt:["そうる"]},
+  {g:"世界", q:"自由の女神があるアメリカの都市は？", a:"ニューヨーク", alt:["にゅーよーく"]},
+  {g:"世界", q:"ピラミッドやスフィンクスで有名な国は？", a:"エジプト", alt:["えじぷと"]},
+  {g:"世界", q:"コアラやカンガルーがいる、南半球の国は？", a:"オーストラリア", alt:["おーすとらりあ"]},
+  {g:"世界", q:"万里の長城がある国は？", a:"中国", alt:["ちゅうごく"]},
+  {g:"世界", q:"ピザやパスタで有名な、長ぐつの形の国は？", a:"イタリア", alt:["いたりあ"]},
+
+  // なぞなぞ
+  {g:"なぞなぞ", q:"パンはパンでも、食べられないパンは？", a:"フライパン", alt:["ふらいぱん"]},
+  {g:"なぞなぞ", q:"上は大水、下は大火事。これなーんだ？", a:"お風呂", alt:["おふろ","風呂"]},
+  {g:"なぞなぞ", q:"撮っても撮っても減らないもの、なーんだ？", a:"写真", alt:["しゃしん"]},
+  {g:"なぞなぞ", q:"空を飛ぶ「かみ」は、神さまじゃなくて何？", a:"手紙", alt:["てがみ"]},
+
+  // 高校数学
+  {g:"高校数学", q:"三角形の内角の和は何度？", a:"180", alt:["百八十","ひゃくはちじゅう","180度"]},
+  {g:"高校数学", q:"直角は何度？", a:"90", alt:["きゅうじゅう","90度"]},
+  {g:"高校数学", q:"円周率はおよそいくつ？（小数第二位まで）", a:"3.14", alt:["さんてんいちよん","三点一四"]},
+  {g:"高校数学", q:"1次関数のグラフは直線、では2次関数のグラフは？", a:"放物線", alt:["ほうぶつせん"]},
+  {g:"高校数学", q:"ピタゴラスの定理は、別名「◯◯の定理」？", a:"三平方", alt:["さんへいほう","三平方の定理"]},
+  {g:"高校数学", q:"sin・cos・tan をまとめて何という？", a:"三角比", alt:["さんかくひ","三角関数","さんかくかんすう"]},
+  {g:"高校数学", q:"「1,1,2,3,5,8…」と続く有名な数列は？", a:"フィボナッチ", alt:["ふぃぼなっち","フィボナッチ数列"]},
+  {g:"高校数学", q:"素数のうち、ただ一つの偶数は？", a:"2", alt:["二"]},
+  {g:"高校数学", q:"100の平方根（ルート）は？", a:"10", alt:["じゅう"]},
+  {g:"高校数学", q:"二次方程式を解くときに使う「◯◯の公式」？", a:"解の公式", alt:["かいのこうしき"]},
+  {g:"高校数学", q:"円の面積は「半径×半径×◯」、◯に入るのは？", a:"円周率", alt:["えんしゅうりつ","パイ","3.14"]},
+  {g:"高校数学", q:"サイコロを1回振って、偶数が出る確率は？", a:"2分の1", alt:["にぶんのいち","二分の一","0.5","1/2"]},
+
+  // 高校理科
+  {g:"高校理科", q:"水は水素とあと一つ、何という気体からできている？", a:"酸素", alt:["さんそ"]},
+  {g:"高校理科", q:"空気の約8割を占める気体は？", a:"窒素", alt:["ちっそ"]},
+  {g:"高校理科", q:"植物が光を使って養分を作るはたらきは？", a:"光合成", alt:["こうごうせい"]},
+  {g:"高校理科", q:"遺伝の情報を担う、二重らせん構造の物質は？", a:"DNA", alt:["でぃーえぬえー","ディーエヌエー"]},
+  {g:"高校理科", q:"力の大きさを表す単位は？", a:"ニュートン", alt:["にゅーとん"]},
+  {g:"高校理科", q:"電流を表す単位は？", a:"アンペア", alt:["あんぺあ"]},
+  {g:"高校理科", q:"電圧を表す単位は？", a:"ボルト", alt:["ぼると"]},
+  {g:"高校理科", q:"振動数や周波数を表す単位は？", a:"ヘルツ", alt:["へるつ"]},
+  {g:"高校理科", q:"元素を性質の順に並べた表を何という？", a:"周期表", alt:["しゅうきひょう"]},
+  {g:"高校理科", q:"酸性かアルカリ性かを示す数値は？", a:"pH", alt:["ぴーえいち","ペーハー","ピーエッチ"]},
+  {g:"高校理科", q:"地震のエネルギーの大きさを表すのは？", a:"マグニチュード", alt:["まぐにちゅーど"]},
+  {g:"高校理科", q:"血液中で酸素を運ぶ、赤い細胞は？", a:"赤血球", alt:["せっけっきゅう"]},
+  {g:"高校理科", q:"光の速さは、およそ秒速何万キロ？", a:"30", alt:["さんじゅう","30万","三十万"]},
+  {g:"高校理科", q:"金の元素記号は？", a:"Au", alt:["えーゆー","エーユー","金"]},
+  {g:"高校理科", q:"てこで、支える点を何という？", a:"支点", alt:["してん"]},
+
+  // 2010年代
+  {g:"2010年代", q:"2011年3月に東日本で起きた大きな災害は？", a:"東日本大震災", alt:["ひがしにほんだいしんさい","大震災"]},
+  {g:"2010年代", q:"2019年5月に始まった日本の元号は？", a:"令和", alt:["れいわ"]},
+  {g:"2010年代", q:"2016年のアメリカ大統領選挙で初当選したのは？", a:"トランプ", alt:["とらんぷ","ドナルドトランプ"]},
+  {g:"2010年代", q:"2013年に世界文化遺産に登録された日本の山は？", a:"富士山", alt:["ふじさん"]},
+  {g:"2010年代", q:"2016年に大ヒットした、新海誠監督のアニメ映画は？", a:"君の名は", alt:["きみのなは"]},
+  {g:"2010年代", q:"2016年に社会現象化した、スマホで歩いて捕まえる位置ゲームは？", a:"ポケモンGO", alt:["ぽけもんごー","ポケモンゴー"]},
+  {g:"2010年代", q:"2011年女子サッカーW杯で優勝した日本代表の愛称は？", a:"なでしこジャパン", alt:["なでしこ","なでしこじゃぱん"]},
+  {g:"2010年代", q:"2019年に日本で初めて開催されたラグビーの世界大会は？", a:"ワールドカップ", alt:["ラグビーワールドカップ","わーるどかっぷ"]},
+  {g:"2010年代", q:"2018年の冬季オリンピックが開かれた国は？", a:"韓国", alt:["かんこく"]},
+  {g:"2010年代", q:"2010年に登場し、タブレットを広めたアップルの製品は？", a:"iPad", alt:["あいぱっど","アイパッド"]},
+  {g:"2010年代", q:"2012年に世界的ヒットした「江南スタイル」を歌った韓国の歌手は？", a:"PSY", alt:["サイ","ぴーえすわい"]},
+  {g:"2010年代", q:"2010年代に大流行した、写真や動画を共有するSNS（Meta傘下）は？", a:"インスタグラム", alt:["いんすたぐらむ","インスタ"]},
+  {g:"2010年代", q:"2019年、人類が初めて撮影に成功した宇宙の黒い天体は？", a:"ブラックホール", alt:["ぶらっくほーる"]},
+  {g:"2010年代", q:"2010年代に世界中でヒットした、ブロックを掘って作るゲームは？", a:"マインクラフト", alt:["まいんくらふと","マイクラ"]},
+
+  // エンタメ
+  {g:"エンタメ", q:"猫型ロボットが主人公の、藤子・F・不二雄のアニメは？", a:"ドラえもん", alt:["どらえもん"]},
+  {g:"エンタメ", q:"「海賊王におれはなる」でおなじみ、尾田栄一郎の漫画は？", a:"ワンピース", alt:["わんぴーす"]},
+  {g:"エンタメ", q:"忍者のうずまきナルトが主人公の漫画は？", a:"NARUTO", alt:["なると","ナルト"]},
+  {g:"エンタメ", q:"トトロが登場する、スタジオジブリの映画は？", a:"となりのトトロ", alt:["となりのととろ","トトロ"]},
+  {g:"エンタメ", q:"千尋が湯屋で働く、宮崎駿監督のジブリ映画は？", a:"千と千尋の神隠し", alt:["せんとちひろ","千と千尋"]},
+  {g:"エンタメ", q:"ディズニーを代表する、ネズミのキャラクターは？", a:"ミッキーマウス", alt:["みっきー","ミッキー"]},
+  {g:"エンタメ", q:"「鬼滅の刃」の主人公、竈門◯◯郎の名前は？", a:"炭治郎", alt:["たんじろう"]},
+  {g:"エンタメ", q:"ピカチュウが登場する、モンスターを集める作品は？", a:"ポケモン", alt:["ぽけもん","ポケットモンスター"]},
+  {g:"エンタメ", q:"大みそかにNHKで放送される、歌の番組は？", a:"紅白歌合戦", alt:["こうはく","紅白"]},
+  {g:"エンタメ", q:"スーパーマリオでマリオの相棒の、緑の恐竜は？", a:"ヨッシー", alt:["よっしー"]},
+  {g:"エンタメ", q:"スーパーマリオでマリオの弟の名前は？", a:"ルイージ", alt:["るいーじ"]},
+  {g:"エンタメ", q:"ハリー・ポッターが通う魔法学校の名前は？", a:"ホグワーツ", alt:["ほぐわーつ"]},
+  {g:"エンタメ", q:"「アンパンマン」の作者は？", a:"やなせたかし", alt:["やなせ・たかし","柳瀬嵩"]},
+  {g:"エンタメ", q:"レゴブロックが生まれた国は？", a:"デンマーク", alt:["でんまーく"]},
+  {g:"エンタメ", q:"東京ディズニーランドがあるのは何県？", a:"千葉", alt:["ちば","千葉県"]},
+];
+
+/* ============ 状態 ============ */
+const ROUND_SIZE = 20;            // 1回の出題数（増減はここ）
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let useSR = !!SR;                 // 音声認識を使うか
+let queue = [];                   // 出題キュー
+let idx = 0, score = 0;
+let recognition = null;
+let jaVoice = null;
+let listenTimer = null;
+let aborted = false;              // パス等での中断
+let phase = "idle";               // idle|asking|listening|judging|revealed|done
+let selectedGenres = new Set();
+
+/* ============ 要素 ============ */
+const $ = id => document.getElementById(id);
+const startScreen=$("startScreen"), quizScreen=$("quizScreen"), resultScreen=$("resultScreen");
+const signEl=$("sign"), qTextEl=$("qText"), qGenreEl=$("qGenre"), qNumEl=$("qNum");
+const scoreEl=$("score"), totalEl=$("total"), answerLine=$("answerLine"), answerText=$("answerText");
+const listenRow=$("listenRow"), statusEl=$("status"), transcriptEl=$("transcript");
+
+/* ============ ジャンルチップ ============ */
+const allGenres=[...new Set(QUESTIONS.map(q=>q.g))];
+allGenres.forEach(g=>{
+  selectedGenres.add(g);
+  const c=document.createElement("button");
+  c.className="chip on"; c.textContent=g; c.type="button";
+  c.setAttribute("aria-pressed","true");
+  c.onclick=()=>{
+    if(selectedGenres.has(g)&&selectedGenres.size>1){selectedGenres.delete(g);c.classList.remove("on");c.setAttribute("aria-pressed","false");}
+    else{selectedGenres.add(g);c.classList.add("on");c.setAttribute("aria-pressed","true");}
+  };
+  $("genreChips").appendChild(c);
+});
+
+/* ============ 音声認識トグル ============ */
+const srSwitch=$("srSwitch");
+if(!SR){ useSR=false; srSwitch.classList.remove("on"); srSwitch.setAttribute("aria-checked","false"); }
+function toggleSR(){
+  if(!SR) return; // 非対応端末は固定オフ
+  useSR=!useSR;
+  srSwitch.classList.toggle("on",useSR);
+  srSwitch.setAttribute("aria-checked",String(useSR));
+}
+srSwitch.onclick=toggleSR;
+srSwitch.onkeydown=e=>{ if(e.key===" "||e.key==="Enter"){e.preventDefault();toggleSR();} };
+
+/* ============ 文字ゆらぎ吸収 ============ */
+function normalize(s){
+  if(!s) return "";
+  return s
+    .replace(/[\u30A1-\u30F6]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0x60)) // カナ→かな
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0xFEE0)) // 全角→半角
+    .toLowerCase()
+    .replace(/[\s、。・,.!?！？「」ー－]/g,"");
+}
+function isCorrect(said,q){
+  const n=normalize(said);
+  if(!n) return false;
+  const cands=[q.a,...(q.alt||[])].map(normalize);
+  return cands.some(c=>c && n.includes(c));
+}
+// 音声コマンド判定
+function commandOf(said){
+  const n=normalize(said);
+  if(/(パス|ぱす|すきっぷ|つぎ|とばす|わからない|わかんない)/.test(n)) return "skip";
+  if(/(もういちど|もういっかい|もっかい|くりかえし|きこえない)/.test(n)) return "repeat";
+  if(/(こたえ|せいかい)/.test(n)) return "reveal";
+  if(/(おわり|やめる|しゅうりょう|すとっぷ)/.test(n)) return "quit";
+  return null;
+}
+
+/* ============ 読み上げ ============ */
+function pickVoice(){
+  const vs=speechSynthesis.getVoices();
+  jaVoice=vs.find(v=>/ja(-|_)?JP/i.test(v.lang))||vs.find(v=>/^ja/i.test(v.lang))||null;
+}
+if("speechSynthesis" in window){
+  pickVoice();
+  speechSynthesis.onvoiceschanged=pickVoice;
+}
+function speak(text){
+  return new Promise(res=>{
+    if(!("speechSynthesis" in window)){ res(); return; }
+    try{
+      speechSynthesis.cancel();
+      const u=new SpeechSynthesisUtterance(text);
+      u.lang="ja-JP"; if(jaVoice)u.voice=jaVoice; u.rate=1.02; u.pitch=1;
+      u.onend=res; u.onerror=res;
+      speechSynthesis.speak(u);
+      // 保険：長すぎる場合の強制終了
+      setTimeout(res, Math.min(9000, 1200+text.length*130));
+    }catch(e){ res(); }
+  });
+}
+
+/* ============ 効果音（Web Audio・音源ファイル不要） ============ */
+let audioCtx=null;
+function initAudio(){
+  try{
+    if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==="suspended") audioCtx.resume();
+  }catch(e){}
+}
+function beep(freq,startAt,dur,type,peak){
+  if(!audioCtx) return;
+  const t=audioCtx.currentTime+startAt;
+  const osc=audioCtx.createOscillator();
+  const g=audioCtx.createGain();
+  osc.type=type||"sine"; osc.frequency.setValueAtTime(freq,t);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(peak||0.25,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  osc.connect(g); g.connect(audioCtx.destination);
+  osc.start(t); osc.stop(t+dur+0.03);
+}
+function playCorrect(){ // 明るい上昇アルペジオ ド-ミ-ソ-高いド
+  initAudio();
+  beep(523.25,0,0.14,"triangle",0.28);
+  beep(659.25,0.11,0.14,"triangle",0.28);
+  beep(783.99,0.22,0.14,"triangle",0.28);
+  beep(1046.50,0.33,0.32,"triangle",0.30);
+}
+function playWrong(){ // やわらかい下降のブブー
+  initAudio();
+  beep(311.13,0,0.18,"sine",0.20);
+  beep(233.08,0.15,0.30,"sine",0.20);
+}
+
+/* ============ 聞き取り ============ */
+function listen(ms){
+  return new Promise(res=>{
+    if(!useSR||!SR){ res({text:"",timeout:true}); return; }
+    let done=false, finalText="";
+    const finish=(payload)=>{ if(done)return; done=true; clearTimeout(listenTimer);
+      try{recognition.onresult=recognition.onerror=recognition.onend=null; recognition.stop();}catch(e){}
+      res(payload); };
+    try{
+      recognition=new SR();
+      recognition.lang="ja-JP"; recognition.interimResults=true; recognition.continuous=false; recognition.maxAlternatives=3;
+      recognition.onresult=e=>{
+        let interim="";
+        for(let i=e.resultIndex;i<e.results.length;i++){
+          const r=e.results[i];
+          if(r.isFinal){ for(let j=0;j<r.length;j++) finalText+=r[j].transcript+" "; }
+          else interim+=r[0].transcript;
+        }
+        transcriptEl.textContent=(finalText||interim).trim();
+        if(finalText.trim()) finish({text:finalText.trim(),timeout:false});
+      };
+      recognition.onerror=ev=>{
+        if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){ useSR=false; }
+        finish({text:finalText.trim(),timeout:false,error:ev.error});
+      };
+      recognition.onend=()=>finish({text:finalText.trim(),timeout:!finalText.trim()});
+      recognition.start();
+      listenTimer=setTimeout(()=>finish({text:finalText.trim(),timeout:!finalText.trim()}),ms);
+    }catch(e){ res({text:"",timeout:true,error:"start-failed"}); }
+  });
+}
+function stopListening(){ try{ if(recognition) recognition.abort(); }catch(e){} }
+
+/* ============ 画面制御 ============ */
+function setListening(on,label){
+  listenRow.classList.toggle("listening",on);
+  statusEl.textContent=label||(on?"聞いています…":"");
+}
+function clearSignState(){ signEl.classList.remove("correct","wrong"); answerLine.classList.remove("show"); }
+
+/* ============ ゲーム進行 ============ */
+function buildQueue(){
+  queue=QUESTIONS.filter(q=>selectedGenres.has(q.g));
+  for(let i=queue.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [queue[i],queue[j]]=[queue[j],queue[i]]; }
+  if(queue.length>ROUND_SIZE) queue=queue.slice(0,ROUND_SIZE); // 1回あたりの最大問題数
+}
+
+async function startGame(){
+  buildQueue();
+  idx=0; score=0; aborted=false;
+  totalEl.textContent=queue.length; scoreEl.textContent="0";
+  startScreen.classList.add("hidden"); resultScreen.classList.add("hidden"); quizScreen.classList.remove("hidden");
+  // 端末の音声を1回ここで起動（ユーザー操作直後）
+  await speak(useSR?"クイズを始めます。声で答えてください。":"クイズを始めます。");
+  askCurrent();
+}
+
+async function askCurrent(){
+  if(aborted) return;
+  if(idx>=queue.length){ finishGame(); return; }
+  const q=queue[idx];
+  phase="asking";
+  clearSignState();
+  qNumEl.textContent=String(idx+1);
+  qGenreEl.textContent=q.g;
+  qTextEl.textContent=q.q;
+  transcriptEl.textContent="";
+  setListening(false, useSR?"読み上げ中…":"答えがわかったら「答えを見る」を押してね");
+
+  await speak(q.q);
+  if(aborted) return;
+
+  if(!useSR){ setListening(false,"わかったら「答えを見る」を押してね"); phase="revealed-wait"; return; }
+
+  // 聞き取り
+  setListening(true,"聞いています…");
+  const {text,timeout,error}=await listen(8000);
+  if(aborted) return;
+  setListening(false);
+
+  if(error==="not-allowed"){ // マイク不可 → 手動モードに切替
+    useSR=false; setListening(false,"マイクが使えません。「答えを見る」で進めてね"); phase="revealed-wait"; return;
+  }
+
+  // コマンド優先
+  const cmd=commandOf(text);
+  if(cmd==="repeat"){ askCurrent(); return; }
+  if(cmd==="quit"){ finishGame(); return; }
+  if(cmd==="skip"){ reveal(false,true); return; }
+  if(cmd==="reveal"){ reveal(false,false); return; }
+
+  if(timeout && !text){ // 無言 → 答えを教えて次へ
+    await announceAnswer(q,"時間切れ！");
+    return;
+  }
+  judge(text);
+}
+
+async function judge(said){
+  const q=queue[idx];
+  phase="judging";
+  if(isCorrect(said,q)){
+    score++; scoreEl.textContent=String(score);
+    signEl.classList.add("correct");
+    playCorrect();
+    await speak("正解！");
+    next();
+  }else{
+    await announceAnswer(q,"ざんねん…");
+  }
+}
+
+async function announceAnswer(q,lead){
+  signEl.classList.add("wrong");
+  playWrong();
+  answerText.textContent=q.a;
+  answerLine.classList.add("show");
+  await speak((lead?lead+" ":"")+"正解は、"+q.a);
+  next();
+}
+
+// 手動モード：答えを見る
+async function reveal(fromButton,isSkip){
+  const q=queue[idx];
+  stopListening();
+  if(useSR && !fromButton && !isSkip){
+    // 音声「答え」コマンド：教えて次へ
+    await announceAnswer(q,"");
+    return;
+  }
+  // 手動：自己採点
+  phase="selfscore";
+  clearSignState();
+  answerText.textContent=q.a;
+  answerLine.classList.add("show");
+  setListening(false, isSkip?"パスしました":"合ってた？");
+  await speak("正解は、"+q.a);
+  if(isSkip){ next(); return; }
+  // ボタンを一時的に自己採点用へ
+  showSelfScore();
+}
+
+let selfScoreMode=false;
+function showSelfScore(){
+  selfScoreMode=true;
+  $("repeatBtn").textContent="◯ 正解だった";
+  $("revealBtn").textContent="✕ まちがえた";
+  $("skipBtn").classList.add("hidden");
+}
+function hideSelfScore(){
+  selfScoreMode=false;
+  $("repeatBtn").textContent="もう一回";
+  $("revealBtn").textContent="答えを見る";
+  $("skipBtn").classList.remove("hidden");
+}
+
+function next(){
+  hideSelfScore();
+  idx++;
+  setTimeout(()=>{ if(!aborted) askCurrent(); }, 1400);
+}
+
+function finishGame(){
+  aborted=true; stopListening();
+  try{speechSynthesis.cancel();}catch(e){}
+  quizScreen.classList.add("hidden"); resultScreen.classList.remove("hidden");
+  const done=Math.min(idx,queue.length);
+  $("resultTitle").textContent=`${queue.length}問中 ${score}問 せいかい！`;
+  let msg="ナイスドライブ！";
+  const rate=queue.length?score/queue.length:0;
+  if(rate===1) msg="全問正解！パーフェクト！";
+  else if(rate>=0.7) msg="いい調子！";
+  else if(rate>=0.4) msg="なかなか！もう一周いく？";
+  else msg="またチャレンジしてね";
+  $("resultSub").textContent=msg;
+  speak(`${queue.length}問中、${score}問正解。${msg}`);
+  releaseWake();
+}
+
+/* ============ ボタン ============ */
+$("startBtn").onclick=()=>{ initAudio(); requestWake(); startGame(); };
+$("againBtn").onclick=()=>{ resultScreen.classList.add("hidden"); startScreen.classList.remove("hidden"); };
+
+$("repeatBtn").onclick=async()=>{
+  if(selfScoreMode){ score++; scoreEl.textContent=String(score); signEl.classList.add("correct"); playCorrect(); await speak("正解！"); next(); return; }
+  // 通常：もう一回読む
+  stopListening();
+  askCurrent();
+};
+$("revealBtn").onclick=async()=>{
+  if(selfScoreMode){ signEl.classList.remove("correct"); signEl.classList.add("wrong"); next(); return; }
+  reveal(true,false);
+};
+$("skipBtn").onclick=()=>{ reveal(true,true); };
+
+/* ============ 画面スリープ防止 ============ */
+let wakeLock=null;
+async function requestWake(){
+  try{ if("wakeLock" in navigator) wakeLock=await navigator.wakeLock.request("screen"); }catch(e){}
+}
+function releaseWake(){ try{ if(wakeLock){wakeLock.release();wakeLock=null;} }catch(e){} }
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && !aborted && !resultScreen.classList.contains("hidden")===false){ requestWake(); } });
+</script>
+</body>
+</html>
