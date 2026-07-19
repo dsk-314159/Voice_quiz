@@ -498,6 +498,10 @@ let listenTimer = null;
 let aborted = false;              // パス等での中断
 let phase = "idle";               // idle|asking|listening|judging|revealed|done
 let selectedGenres = new Set();
+let turn = 0;                     // 出題ターンの識別子（古い聞き取りの無効化用）
+let wantListen = false;           // 聞き取りを継続したいか
+let listenResolve = null;         // 進行中のlisten()のresolve
+const LISTEN_MAX_MS = 0;          // 聞き取りの上限ミリ秒（0＝無制限・タイムアウトなし）
 
 /* ============ 要素 ============ */
 const $ = id => document.getElementById(id);
@@ -626,37 +630,61 @@ function playWrong(){ // やわらかい下降のブブー
 }
 
 /* ============ 聞き取り ============ */
-function listen(ms){
+function listen(){
   return new Promise(res=>{
     if(!useSR||!SR){ res({text:"",timeout:true}); return; }
-    let done=false, finalText="";
-    const finish=(payload)=>{ if(done)return; done=true; clearTimeout(listenTimer);
-      try{recognition.onresult=recognition.onerror=recognition.onend=null; recognition.stop();}catch(e){}
-      res(payload); };
-    try{
-      recognition=new SR();
-      recognition.lang="ja-JP"; recognition.interimResults=true; recognition.continuous=false; recognition.maxAlternatives=3;
-      recognition.onresult=e=>{
-        let interim="";
-        for(let i=e.resultIndex;i<e.results.length;i++){
-          const r=e.results[i];
-          if(r.isFinal){ for(let j=0;j<r.length;j++) finalText+=r[j].transcript+" "; }
-          else interim+=r[0].transcript;
-        }
-        transcriptEl.textContent=(finalText||interim).trim();
-        if(finalText.trim()) finish({text:finalText.trim(),timeout:false});
-      };
-      recognition.onerror=ev=>{
-        if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){ useSR=false; }
-        finish({text:finalText.trim(),timeout:false,error:ev.error});
-      };
-      recognition.onend=()=>finish({text:finalText.trim(),timeout:!finalText.trim()});
-      recognition.start();
-      listenTimer=setTimeout(()=>finish({text:finalText.trim(),timeout:!finalText.trim()}),ms);
-    }catch(e){ res({text:"",timeout:true,error:"start-failed"}); }
+    let finalText="";
+    listenResolve=res;
+    wantListen=true;
+    clearTimeout(listenTimer);
+
+    const settle=(payload)=>{
+      if(!wantListen && listenResolve!==res) return;
+      wantListen=false; clearTimeout(listenTimer);
+      const done=listenResolve; listenResolve=null;
+      try{ if(recognition){ recognition.onresult=recognition.onerror=recognition.onend=null; recognition.abort(); } }catch(e){}
+      if(done) done(payload);
+    };
+    listen._settle=settle;   // 外部（ボタン）から中断できるように公開
+
+    const startRec=()=>{
+      try{
+        recognition=new SR();
+        recognition.lang="ja-JP"; recognition.interimResults=true; recognition.continuous=true; recognition.maxAlternatives=3;
+        recognition.onresult=e=>{
+          let interim="";
+          for(let i=e.resultIndex;i<e.results.length;i++){
+            const r=e.results[i];
+            if(r.isFinal){ for(let j=0;j<r.length;j++) finalText+=r[j].transcript+" "; }
+            else interim+=r[0].transcript;
+          }
+          transcriptEl.textContent=(finalText||interim).trim();
+          if(finalText.trim()) settle({text:finalText.trim(),timeout:false});
+        };
+        recognition.onerror=ev=>{
+          if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){ useSR=false; settle({text:"",timeout:false,error:ev.error}); return; }
+          // no-speech / network / aborted 等は onend 側で再起動して待ち続ける
+        };
+        recognition.onend=()=>{
+          if(!wantListen) return;                       // 正常終了 or 中断済み
+          if(finalText.trim()){ settle({text:finalText.trim(),timeout:false}); return; }
+          // まだ何も話していない → 無音で切れただけ。再起動して待ち続ける（タイムアウトなし）
+          setTimeout(()=>{ if(wantListen){ try{ recognition.start(); }catch(e){ try{ startRec(); }catch(_){}}}}, 250);
+        };
+        recognition.start();
+      }catch(e){ settle({text:"",timeout:false,error:"start-failed"}); }
+    };
+
+    if(LISTEN_MAX_MS>0){ listenTimer=setTimeout(()=>settle({text:finalText.trim(),timeout:!finalText.trim()}),LISTEN_MAX_MS); }
+    startRec();
   });
 }
-function stopListening(){ try{ if(recognition) recognition.abort(); }catch(e){} }
+// ボタン操作などで聞き取りを止め、進行中のlisten()を「中断」として解決する
+function stopListening(){
+  wantListen=false;
+  if(listen._settle && listenResolve){ listen._settle({text:"",timeout:false,canceled:true}); return; }
+  try{ if(recognition) recognition.abort(); }catch(e){}
+}
 
 /* ============ 画面制御 ============ */
 function setListening(on,label){
@@ -698,6 +726,7 @@ async function startGame(){
 async function askCurrent(){
   if(aborted) return;
   if(idx>=queue.length){ finishGame(); return; }
+  const myTurn=++turn;              // このターンの識別子
   const q=queue[idx];
   phase="asking";
   clearSignState();
@@ -708,20 +737,22 @@ async function askCurrent(){
   setListening(false, useSR?"読み上げ中…":"答えがわかったら「答えを見る」を押してね");
 
   await speak(q.q);
-  if(aborted) return;
+  if(aborted || myTurn!==turn) return;
 
   if(!useSR){ setListening(false,"わかったら「答えを見る」を押してね"); phase="revealed-wait"; return; }
 
-  // 聞き取り
-  setListening(true,"聞いています…");
-  const {text,timeout,error}=await listen(8000);
-  if(aborted) return;
+  // 聞き取り（話すまで・ボタンを押すまで待ち続ける。タイムアウトなし）
+  setListening(true,"どうぞ、声で答えてください");
+  const res=await listen();
+  if(aborted || myTurn!==turn) return;   // 別のターンに移った（もう一回/次へ等）
+  if(res.canceled) return;               // ボタン操作が処理を引き継いだ
   setListening(false);
 
-  if(error==="not-allowed"){ // マイク不可 → 手動モードに切替
+  if(res.error==="not-allowed"){ // マイク不可 → 手動モードに切替
     useSR=false; setListening(false,"マイクが使えません。「答えを見る」で進めてね"); phase="revealed-wait"; return;
   }
 
+  const text=res.text||"";
   // コマンド優先
   const cmd=commandOf(text);
   if(cmd==="repeat"){ askCurrent(); return; }
@@ -729,8 +760,8 @@ async function askCurrent(){
   if(cmd==="skip"){ reveal(false,true); return; }
   if(cmd==="reveal"){ reveal(false,false); return; }
 
-  if(timeout && !text){ // 無言 → 答えを教えて次へ
-    await announceAnswer(q,"時間切れ！");
+  if(!text){ // 念のため（通常は到達しない）
+    await announceAnswer(q,"");
     return;
   }
   judge(text);
